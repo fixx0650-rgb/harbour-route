@@ -1,0 +1,56 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Harbour Route Simple</title><meta name="theme-color" content="#111827"><style>body{font:16px system-ui;background:#111827;color:#f1f5f9;margin:12px}button,a,input{font:inherit}button,a{display:inline-block;background:#334155;color:white;border:0;border-radius:8px;padding:10px;margin:3px;text-decoration:none}header{position:sticky;top:0;background:#111827;padding:8px 0;z-index:999}#map{height:36vh;background:#253448}article{padding:10px;border-bottom:1px solid #475569}small{color:#aab8cc}.done{opacity:.65;color:#86efac}progress{width:100%}input{width:75px}h2{margin:5px 0}#gps{background:#15803d;width:100%;font-size:20px;font-weight:bold;margin:8px 0;padding:14px}#count{font-size:26px}#next{background:#243247;padding:10px;border-radius:10px;margin-top:8px}#next a{background:#2563eb}#map{height:32vh;border-radius:12px}button,a{min-height:24px}details{padding:12px;background:#243247;border-radius:10px;margin-top:10px}.bar{display:flex}.bar button{flex:1}article{background:#1e293b;margin:6px 0;border-radius:10px}progress{accent-color:#22c55e}input[type=checkbox]{width:auto}</style><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"></head><body><header><h2>Harbour Route</h2><strong id="count"></strong><progress id="progress"></progress><button id="gps" onclick="watch===null?start():stop()">Start GPS</button><div id="status">GPS off</div><div id="next"></div></header><div id="map"></div><div class="bar"><button onclick="resolveAll()">Find map pins</button><button onclick="nearestDone()">Mark next done</button></div><details><summary>Settings & completed stops</summary><label>Pass radius <input id="radius" type="number" min="10" max="150" value="35"> m</label><button onclick="reset()">Reset completed</button><button onclick="exportLog()">Export progress</button><label><input type="checkbox" id="hide" checked onchange="render()"> Hide completed</label><p>Confirm pins before automatic completion. Keep this page open and use HTTPS for GPS.</p></details><h3>Stops remaining</h3><div id="list"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
+const raw=`005|4503 Skinner Crescent|S/O|7
+006|4603 Curtiss Ave|R/O|5
+007|4774 Skinner Crescent|S/O|3
+009|4834 Upson Road|S/O|3
+010|4700 Wright Road|S/O|4
+011|4872 Wright Road|S/O|3
+012|4928 Wright Road|S/O|3
+013|4996 Wright Road|S/O|4
+014|4824 McCombie Crescent|S/O|3
+015|4670 Malcolm Drive|S/O|3
+016|4600 Hames Crescent||3
+017|4601 Malcolm Drive|S/O|3
+018|4502 Hames Crescent|S/O|3
+019|5400 McKenna Crescent|Side of|4
+020|5146 Canuck Crescent|S/O|3
+021|5046 Tutor Way|S/O|4
+022|5261 Canuck Crescent|S/O|4
+023|5426 Tutor Way|S/O|3
+024|5222 Snowbirds Crescent|S/O|5
+025|5030 Snowbirds Crescent|S/O|4
+026|4040 Albulet Crescent|S/O|3
+027|5170 Aviator Crescent|S/O|3
+028|5250 Aviator Crescent|S/O|4
+029|5128 Aviator Crescent|S/O|4
+030|4117 James Hill Road|S/O|2
+031|5325 Mitchinson Way|S/O|3
+032|4401 Padwick Road|Behind|3
+033|4601 Padwick Road|On pipeline ROW S/O|3
+034|4722 Padwick Avenue|S/O|3
+035|4501 Padwick Avenue|S/O|6
+037|4500 Gordon Road|Beside Walmart west side|5
+038|30-4640 Harbour Landing Drive|Green space south of|6
+040|5079 James Hill Road|S/O|14
+045|4500 Harbour Village Way|S/O|5
+047|Harbour Landing Drive|Back of Marshalls|3
+048|4801 James Hill Road|S/O|4
+049|5796 Pearsall Crescent|S/O|6
+051|5221 Aerial Crescent|On MR S/O|7
+053|5221 Aerial Crescent|S/O|7
+058|4805 Trinity Way|Back of city sidewalk S/O|2
+060|5462 Mitchinson Way|S/O garage A/F|3
+061|James Hill Road|South side entrance off road|6
+063|5254 Jim Cairns Boulevard|S/O|4
+065|5261 Jim Cairns Boulevard|S/O|5
+068|5298 Aerodrome Road|Parkway between 5298 and 5250|9
+071|5181 Crane Crescent|S/O|3
+072|5071 Crane Crescent|S/O|3
+073|5002 Cessna Way|S/O|5
+074|5000 Crane Crescent|S/O|3
+075|5253 Crane Crescent|S/O|4
+077|5600 Gilbert Crescent|Side of|3
+078|5676 Gilbert Crescent|Side of|3
+079|5645 Beacon Drive|Beside|3
+080|5036 Fairchild Road|Side of|3`;
+const rows=raw.split('\n').map(s=>{let [id,address,note,mods]=s.split('|');return {id:'S4W0'+id,address,note,mods:+mods}});let saved={};try{saved=JSON.parse(localStorage.harbourRoute||'{}')}catch(e){};let pos=null,watch=null,map,markers={},me,busy=false;const $=id=>document.getElementById(id);function save(){try{localStorage.harbourRoute=JSON.stringify(saved)}catch(e){$('status').textContent='Storage unavailable; export before closing.'}}function state(r){return saved[r.id]||(saved[r.id]={})}function dist(a,b){let rad=Math.PI/180,dlat=(b[0]-a[0])*rad,dlon=(b[1]-a[1])*rad;return 12742000*Math.asin(Math.sqrt(Math.sin(dlat/2)**2+Math.cos(a[0]*rad)*Math.cos(b[0]*rad)*Math.sin(dlon/2)**2))}function nav(r){return 'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent((state(r).pin||[r.address,'Regina SK']).join(','))+'&travelmode=driving'}function render(){let done=rows.filter(r=>state(r).done).length;$('count').textContent=done+' / '+rows.length+' locations completed';$('progress').max=rows.length;$('progress').value=done;let pending=rows.filter(r=>!state(r).done);let ordered=[...pending];if(pos)ordered.sort((a,b)=>(state(a).pin?dist(pos,state(a).pin):Infinity)-(state(b).pin?dist(pos,state(b).pin):Infinity));let n=ordered[0];window.nextStop=n;$('next').innerHTML=n?`Next: ${n.id} ${n.address} <a href="${nav(n)}" target="_blank">Directions</a>`:'All locations completed!';$('list').innerHTML=[...ordered,...rows.filter(r=>state(r).done&&!$('hide').checked)].map(r=>{let s=state(r);return `<article class="${s.done?'done':''}"><b>${r.id} · ${r.address}</b><br><small>${r.note} · ${r.mods} modules · ${s.verified?'confirmed pin':s.pin?'approximate pin':'no pin'}</small><br><button onclick="toggle('${r.id}')">${s.done?'Undo':'Complete'}</button><a target="_blank" href="${nav(r)}">Map</a><button onclick="pin('${r.id}')">Confirm pin</button></article>`}).join('');if(map)rows.forEach(r=>{let s=state(r);if(markers[r.id]){map.removeLayer(markers[r.id]);delete markers[r.id]}if(s.pin)markers[r.id]=L.circleMarker(s.pin,{radius:8,color:s.done?'#22c55e':s.verified?'#ef4444':'#f59e0b'}).addTo(map).bindPopup(r.id+' '+r.address+' '+r.note)})}function toggle(id){let r=rows.find(x=>x.id===id),s=state(r);s.done=s.done?null:new Date().toISOString();save();render()}function pin(id){let r=rows.find(x=>x.id===id),s=state(r);let v=prompt('Enter exact latitude, longitude for '+r.address+' (or use current GPS coordinates if at the stop).', (s.pin||pos||[]).join(','));if(v===null)return;let p=v.split(',').map(Number);if(p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>90||Math.abs(p[1])>180)return alert('Invalid coordinates');s.pin=p;s.verified=true;save();render()}async function resolveAll(){if(busy)return;busy=true;for(let r of rows){let s=state(r);if(s.pin)continue;$('status').textContent='Looking up '+r.address;try{let q=r.id.endsWith('047')?'Marshalls Harbour Landing Regina':r.address.replace('30-4640','4640')+', Regina, Saskatchewan, Canada';let res=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));if(!res.ok)throw Error('lookup unavailable');let a=await res.json();if(a.length){s.pin=[+a[0].lat,+a[0].lon];s.verified=false;save();render()}}catch(e){$('status').textContent='Lookup stopped; try again later or set pins manually.';busy=false;return}await new Promise(r=>setTimeout(r,1200))}busy=false;$('status').textContent='Lookup finished. Confirm exact pins before automatic tracking.';if(map&&Object.keys(markers).length)map.fitBounds(L.featureGroup(Object.values(markers)).getBounds().pad(.1))}function nearestDone(){if(window.nextStop&&confirm("Mark "+window.nextStop.address+" complete?"))toggle(window.nextStop.id)}function start(){if(!navigator.geolocation)return alert('GPS unavailable');if(watch!==null)return;$('gps').textContent="Stop GPS";watch=navigator.geolocation.watchPosition(p=>{pos=[p.coords.latitude,p.coords.longitude];let acc=p.coords.accuracy,rad=Math.max(10,Math.min(150,+$('radius').value||35));$('status').textContent='GPS active · accuracy '+Math.round(acc)+' m';if(map){if(!me){me=L.marker(pos).addTo(map).bindPopup('You');map.setView(pos,15)}else me.setLatLng(pos)}let hits=[];if(acc<=rad)for(let r of rows){let s=state(r);if(!s.done&&s.verified&&s.pin&&dist(pos,s.pin)<=rad){s.done=new Date().toISOString();hits.push(r.id)}}if(hits.length){save();if(navigator.vibrate)navigator.vibrate([200,100,200]);$('status').textContent='Passed '+hits.join(', ')}render()},e=>{$('status').textContent='GPS error: '+e.message+' (try HTTPS in Chrome)';stop(false)},{enableHighAccuracy:true,maximumAge:0,timeout:20000})}function stop(show=true){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;$('gps').textContent="Start GPS";if(show)$('status').textContent='GPS stopped'}function reset(){if(confirm('Clear completion history? Pins will be retained.')){rows.forEach(r=>delete state(r).done);save();render()}}function exportLog(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(rows.map(r=>({...r,...state(r)})),null,2)],{type:'application/json'}));a.download='harbour-progress.json';a.click()}if(!window.isSecureContext)$('status').textContent="GPS needs HTTPS hosting in this browser.";if(window.L){map=L.map('map').setView([50.405,-104.65],13);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map)}render();</script></body></html>
